@@ -1,149 +1,243 @@
 const express = require("express");
 const path = require("path");
-const fs = require("fs/promises");
 const { MongoClient } = require("mongodb");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const API_KEY = process.env.OPENWEATHER_API_KEY;
 const MONGO_URI = process.env.MONGODB_URI;
 const DB_NAME = process.env.MONGODB_DB || "weather_station";
 
 let collection;
 
+app.use((req, res, next) => {
+    console.log(`[${new Date().toISOString()}] ${req.method} ${req.url}`);
+    next();
+});
+
 app.use(express.json());
-app.use(express.static(__dirname));
+app.use(express.urlencoded({ extended: true }));
 
 async function connectDB() {
     if (!MONGO_URI) {
-        console.log("MongoDB Atlas not configured.");
+        console.log("Running without MongoDB.");
         return;
     }
 
-    const client = new MongoClient(MONGO_URI);
+    const client = new MongoClient(MONGO_URI, {
+        serverSelectionTimeoutMS: 5000
+    });
+
     await client.connect();
 
     collection = client.db(DB_NAME).collection("weather_records");
+
     console.log("MongoDB Atlas connected.");
 }
 
+app.get("/", (req, res) => {
+    res.sendFile(path.join(__dirname, "index.html"));
+});
+
+app.get("/style.css", (req, res) => {
+    res.sendFile(path.join(__dirname, "style.css"));
+});
+
 app.get("/api/health", (req, res) => {
-    res.json({
+    res.status(200).json({
         status: "Running",
         database: collection ? "Connected" : "Not connected"
     });
 });
 
-app.get("/api/sample", async (req, res) => {
-    try {
-        const file = path.join(__dirname, "weather.json");
-        const data = await fs.readFile(file, "utf8");
-        res.json(JSON.parse(data));
-    } catch (err) {
-        res.status(500).json({ error: "Could not read weather.json" });
-    }
-});
+function weatherCondition(code) {
+    if (code === 0) return "Clear sky";
+    if (code === 1) return "Mainly clear";
+    if (code === 2) return "Partly cloudy";
+    if (code === 3) return "Overcast";
+    if ([45, 48].includes(code)) return "Foggy";
+    if ([51, 53, 55, 56, 57].includes(code)) return "Drizzle";
+    if ([61, 63, 65, 66, 67, 80, 81, 82].includes(code)) return "Rainy";
+    if ([71, 73, 75, 77, 85, 86].includes(code)) return "Snowy";
+    if ([95, 96, 99].includes(code)) return "Thunderstorm";
 
-app.get("/api/weather", async (req, res) => {
-    const city = String(req.query.city || "Pune").trim();
+    return "Unknown condition";
+}
 
-    if (!city) {
-        return res.status(400).json({ error: "Enter a city name." });
-    }
+function validateCity(req, res, next) {
+    const city = req.body?.city;
 
-    if (!API_KEY) {
-        return res.status(500).json({
-            error: "OPENWEATHER_API_KEY is not configured."
+    if (typeof city !== "string" || !city.trim()) {
+        return res.status(400).json({
+            error: "City name is required."
         });
     }
 
+    const cleanCity = city.trim();
+
+    if (cleanCity.length < 2 || cleanCity.length > 60) {
+        return res.status(400).json({
+            error: "City name must contain 2 to 60 characters."
+        });
+    }
+
+    if (!/^[\p{L}\p{M} .'-]+$/u.test(cleanCity) ||
+        !/\p{L}/u.test(cleanCity)) {
+        return res.status(400).json({
+            error: "Enter a valid city name."
+        });
+    }
+
+    req.validatedCity = cleanCity;
+    next();
+}
+
+app.post("/api/weather", validateCity, async (req, res, next) => {
+    const city = req.validatedCity;
+
     try {
-        const url =
-            "https://api.openweathermap.org/data/2.5/weather" +
-            `?q=${encodeURIComponent(city)}` +
-            `&appid=${API_KEY}&units=metric`;
+        const geoURL =
+            "https://geocoding-api.open-meteo.com/v1/search" +
+            `?name=${encodeURIComponent(city)}` +
+            "&count=1&language=en&format=json";
 
-        const response = await fetch(url);
-        const data = await response.json();
+        const geoResponse = await fetch(geoURL, {
+            signal: AbortSignal.timeout(10000)
+        });
 
-        if (!response.ok) {
-            return res.status(response.status).json({
-                error: data.message || "Weather request failed."
+        if (!geoResponse.ok) {
+            return res.status(502).json({
+                error: "Location service unavailable."
+            });
+        }
+
+        const geoData = await geoResponse.json();
+
+        if (!geoData.results || geoData.results.length === 0) {
+            return res.status(404).json({
+                error: "City not found. Try another city."
+            });
+        }
+
+        const place = geoData.results[0];
+
+        const weatherURL =
+            "https://api.open-meteo.com/v1/forecast" +
+            `?latitude=${place.latitude}` +
+            `&longitude=${place.longitude}` +
+            "&current=temperature_2m,relative_humidity_2m," +
+            "weather_code,wind_speed_10m" +
+            "&timezone=auto";
+
+        const weatherResponse = await fetch(weatherURL, {
+            signal: AbortSignal.timeout(10000)
+        });
+
+        if (!weatherResponse.ok) {
+            return res.status(502).json({
+                error: "Weather service unavailable."
+            });
+        }
+
+        const weatherData = await weatherResponse.json();
+        const current = weatherData.current;
+
+        if (!current) {
+            return res.status(502).json({
+                error: "Weather data is unavailable."
             });
         }
 
         const weather = {
-            city: data.name,
-            country: data.sys.country,
-            temperature: data.main.temp,
-            feels_like: data.main.feels_like,
-            humidity: data.main.humidity,
-            pressure: data.main.pressure,
-            description: data.weather[0].description,
-            icon: data.weather[0].icon,
-            wind_speed: data.wind.speed,
+            city: place.name,
+            country: place.country || "",
+            temperature: current.temperature_2m,
+            humidity: current.relative_humidity_2m,
+            condition: weatherCondition(current.weather_code),
+            wind_speed: current.wind_speed_10m,
+            weather_time: current.time,
+            timezone: weatherData.timezone,
             recorded_at: new Date()
         };
 
         if (collection) {
             try {
                 await collection.insertOne(weather);
+                console.log("Weather record saved.");
             } catch (err) {
-                console.error("Atlas save failed:", err.message);
+                console.error("Database save failed:", err.message);
             }
         }
 
-        res.json(weather);
+        res.status(200).json(weather);
+
     } catch (err) {
-        res.status(500).json({
-            error: "Could not retrieve weather data."
-        });
+        if (
+            err.name === "TimeoutError" ||
+            err.name === "AbortError" ||
+            err instanceof TypeError
+        ) {
+            return res.status(502).json({
+                error: "Unable to connect to the weather service."
+            });
+        }
+
+        next(err);
     }
 });
 
-app.get("/api/history", async (req, res) => {
+app.get("/api/history", async (req, res, next) => {
     if (!collection) {
         return res.status(503).json({
-            error: "Connect MongoDB Atlas to view history."
+            error: "MongoDB Atlas is not configured."
         });
     }
 
-    const city = String(req.query.city || "").trim();
-    const limit = Math.min(
-        Math.max(parseInt(req.query.limit, 10) || 10, 1),
-        100
-    );
-
     try {
-        const filter = city
-            ? {
-                city: {
-                    $regex: city.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-                    $options: "i"
-                }
-            }
-            : {};
-
         const records = await collection
-            .find(filter)
+            .find({})
             .sort({ recorded_at: -1 })
-            .limit(limit)
+            .limit(10)
             .toArray();
 
-        res.json(records);
+        res.status(200).json(records);
+
     } catch (err) {
-        res.status(500).json({ error: "Could not load history." });
+        next(err);
     }
+});
+
+app.use((req, res) => {
+    res.status(404).json({
+        error: "404 - Route not found."
+    });
+});
+
+app.use((err, req, res, next) => {
+    console.error(err.message);
+
+    if (res.headersSent) {
+        return next(err);
+    }
+
+    const status = err.status >= 400 && err.status < 500
+        ? err.status
+        : 500;
+
+    res.status(status).json({
+        error: status === 500
+            ? "Internal Server Error."
+            : "Invalid request."
+    });
 });
 
 async function startServer() {
     try {
         await connectDB();
     } catch (err) {
-        console.error("Atlas connection failed:", err.message);
+        console.error("MongoDB connection failed:", err.message);
     }
 
-    app.listen(PORT, () => {
+    app.listen(PORT, "0.0.0.0", () => {
         console.log(`Weather Station: http://localhost:${PORT}`);
     });
 }
