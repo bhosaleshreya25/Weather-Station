@@ -2,7 +2,7 @@
 {
     "name": "weather-station",
     "version": "1.0.0",
-    "description": "Weather Station using Node.js and Express.js",
+    "description": "Live Weather Monitoring System",
     "main": "server.js",
     "scripts": {
         "start": "node server.js"

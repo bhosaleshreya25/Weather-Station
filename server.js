@@ -11,13 +11,19 @@ const DB_NAME = process.env.MONGODB_DB || "weather_station";
 let collection;
 
 app.use((req, res, next) => {
-    console.log(
-        `[${new Date().toISOString()}] ${req.method} ${req.path}`
-    );
+    const start = Date.now();
+
+    res.on("finish", () => {
+        console.log(
+            `[${new Date().toISOString()}] ${req.method} ${req.path} ${res.statusCode} - ${Date.now() - start}ms`
+        );
+    });
+
     next();
 });
 
 app.use(express.json({ limit: "10kb" }));
+
 app.use(express.urlencoded({
     extended: false,
     limit: "10kb"
@@ -40,6 +46,83 @@ async function connectDB() {
         .collection("weather_records");
 
     console.log("MongoDB Atlas connected.");
+}
+
+async function fetchAPI(url, serviceName) {
+    let lastError;
+
+    for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+            console.log(`${serviceName}: Attempt ${attempt}`);
+
+            const response = await fetch(url, {
+                method: "GET",
+                headers: {
+                    "Accept": "application/json",
+                    "User-Agent": "WeatherStation/1.0"
+                },
+                signal: AbortSignal.timeout(30000)
+            });
+
+            const body = await response.text();
+
+            console.log(
+                `${serviceName}: HTTP ${response.status}`
+            );
+
+            if (!response.ok) {
+                console.error(
+                    `${serviceName} response:`,
+                    body
+                );
+
+                const error = new Error(
+                    `${serviceName} returned HTTP ${response.status}`
+                );
+
+                error.statusCode = response.status;
+
+                throw error;
+            }
+
+            if (!body.trim()) {
+                throw new Error(
+                    `${serviceName} returned an empty response`
+                );
+            }
+
+            return JSON.parse(body);
+
+        } catch (error) {
+            lastError = error;
+
+            console.error(
+                `${serviceName} failed:`,
+                error.message
+            );
+
+            console.error(
+                "Error cause:",
+                error.cause || error.name
+            );
+
+            if (
+                error.statusCode &&
+                error.statusCode < 500 &&
+                error.statusCode !== 429
+            ) {
+                break;
+            }
+
+            if (attempt < 2) {
+                await new Promise(resolve =>
+                    setTimeout(resolve, 1500)
+                );
+            }
+        }
+    }
+
+    throw lastError;
 }
 
 app.get("/", (req, res) => {
@@ -108,29 +191,31 @@ function validateCity(req, res, next) {
     }
 
     req.validatedCity = cleanCity;
+
     next();
 }
 
-app.post("/api/weather", validateCity, async (req, res, next) => {
+app.post("/api/weather", validateCity, async (req, res) => {
     const city = req.validatedCity;
 
     try {
-        const geoURL =
-            "https://geocoding-api.open-meteo.com/v1/search" +
-            `?name=${encodeURIComponent(city)}` +
-            "&count=1&language=en&format=json";
+        console.log(`Searching weather for: ${city}`);
 
-        const geoResponse = await fetch(geoURL, {
-            signal: AbortSignal.timeout(10000)
-        });
+        const geoURL = new URL(
+            "https://geocoding-api.open-meteo.com/v1/search"
+        );
 
-        if (!geoResponse.ok) {
-            return res.status(502).json({
-                error: "Location service unavailable."
-            });
-        }
+        geoURL.search = new URLSearchParams({
+            name: city,
+            count: "1",
+            language: "en",
+            format: "json"
+        }).toString();
 
-        const geoData = await geoResponse.json();
+        const geoData = await fetchAPI(
+            geoURL.toString(),
+            "Geocoding API"
+        );
 
         if (!geoData.results || geoData.results.length === 0) {
             return res.status(404).json({
@@ -140,27 +225,28 @@ app.post("/api/weather", validateCity, async (req, res, next) => {
 
         const place = geoData.results[0];
 
-        const weatherURL =
-            "https://api.open-meteo.com/v1/forecast" +
-            `?latitude=${place.latitude}` +
-            `&longitude=${place.longitude}` +
-            "&current=temperature_2m,relative_humidity_2m," +
-            "weather_code,wind_speed_10m" +
-            "&temperature_unit=celsius" +
-            "&wind_speed_unit=kmh" +
-            "&timezone=auto";
+        console.log(
+            `Location found: ${place.name}, ${place.country}`
+        );
 
-        const weatherResponse = await fetch(weatherURL, {
-            signal: AbortSignal.timeout(10000)
-        });
+        const weatherURL = new URL(
+            "https://api.open-meteo.com/v1/forecast"
+        );
 
-        if (!weatherResponse.ok) {
-            return res.status(502).json({
-                error: "Weather service unavailable."
-            });
-        }
+        weatherURL.search = new URLSearchParams({
+            latitude: String(place.latitude),
+            longitude: String(place.longitude),
+            current: "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m",
+            temperature_unit: "celsius",
+            wind_speed_unit: "kmh",
+            timezone: "auto"
+        }).toString();
 
-        const weatherData = await weatherResponse.json();
+        const weatherData = await fetchAPI(
+            weatherURL.toString(),
+            "Weather API"
+        );
+
         const current = weatherData.current;
 
         if (
@@ -170,6 +256,8 @@ app.post("/api/weather", validateCity, async (req, res, next) => {
             !Number.isFinite(current.wind_speed_10m) ||
             typeof current.time !== "string"
         ) {
+            console.error("Incomplete weather data:", current);
+
             return res.status(502).json({
                 error: "Weather data is incomplete or unavailable."
             });
@@ -191,29 +279,42 @@ app.post("/api/weather", validateCity, async (req, res, next) => {
             try {
                 await collection.insertOne(weather);
                 console.log("Weather record saved.");
-            } catch (err) {
+            } catch (error) {
                 console.error(
                     "Database save failed:",
-                    err.message
+                    error.message
                 );
             }
         }
 
-        res.status(200).json(weather);
+        console.log(
+            `Weather retrieved successfully for ${place.name}`
+        );
 
-    } catch (err) {
-        if (
-            err.name === "TimeoutError" ||
-            err.name === "AbortError" ||
-            err instanceof TypeError ||
-            err instanceof SyntaxError
-        ) {
-            return res.status(502).json({
-                error: "Unable to retrieve data from the weather service."
+        return res.status(200).json(weather);
+
+    } catch (error) {
+        console.error("Weather API Error:", error.message);
+        console.error("Error Cause:", error.cause || error.name);
+
+        if (error.statusCode === 429) {
+            return res.status(503).json({
+                error: "Weather API rate limit reached. Try again later."
             });
         }
 
-        next(err);
+        if (
+            error.name === "TimeoutError" ||
+            error.name === "AbortError"
+        ) {
+            return res.status(504).json({
+                error: "Weather request timed out. Please try again."
+            });
+        }
+
+        return res.status(502).json({
+            error: "Unable to retrieve weather data. Please try again."
+        });
     }
 });
 
@@ -231,10 +332,10 @@ app.get("/api/history", async (req, res, next) => {
             .limit(10)
             .toArray();
 
-        res.status(200).json(records);
+        return res.status(200).json(records);
 
-    } catch (err) {
-        next(err);
+    } catch (error) {
+        next(error);
     }
 });
 
@@ -245,7 +346,7 @@ app.use((req, res) => {
 });
 
 app.use((err, req, res, next) => {
-    console.error(err.message);
+    console.error("Server Error:", err.message);
 
     if (res.headersSent) {
         return next(err);
@@ -266,10 +367,10 @@ app.use((err, req, res, next) => {
 async function startServer() {
     try {
         await connectDB();
-    } catch (err) {
+    } catch (error) {
         console.error(
             "MongoDB connection failed:",
-            err.message
+            error.message
         );
     }
 
