@@ -1,89 +1,320 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Weather Station Dashboard</title>
+    <title>Weather Station | Dashboard</title>
     <link rel="stylesheet" href="/style.css">
+    <script src="https://unpkg.com/lucide@latest"></script>
 </head>
 
 <body>
-    <div class="dashboard-container">
+    <main class="dashboard-container">
 
-        <h1>🌦️ Weather Station</h1>
-        <p>Check the weather in any city</p>
+        <header class="header">
+            <div class="brand">
+                <div class="brand-icon">
+                    <i data-lucide="cloud-sun"></i>
+                </div>
+                <div>
+                    <h1>Weather Station</h1>
+                    <p class="subtitle">LIVE WEATHER MONITORING SYSTEM</p>
+                </div>
+            </div>
 
-        <form id="weatherForm" action="/api/weather" method="POST">
-            <input
-                type="text"
-                id="location"
-                name="city"
-                placeholder="Enter city (e.g. Pune)"
-                aria-label="City name"
-                minlength="2"
-                maxlength="60"
-                required
-            >
+            <div class="header-actions">
+                <div class="online">
+                    <span class="dot"></span>
+                    <span id="serverStatus">Connecting</span>
+                </div>
 
-            <button type="submit" id="submitButton">
-                Check Weather
-            </button>
-        </form>
+                <button type="button" id="themeToggle"
+                        class="theme-toggle"
+                        aria-label="Switch colour theme">
+                    <i data-lucide="moon"></i>
+                    <span>Dark</span>
+                </button>
+            </div>
+        </header>
 
-        <p id="message" role="status">
+        <section class="search-section">
+            <h2>Weather Overview</h2>
+            <p>Explore current weather conditions around the world.</p>
+
+            <form id="weatherForm" action="/api/weather" method="POST">
+
+                <div class="search-input">
+                    <i data-lucide="search"></i>
+                    <input
+                        type="text"
+                        id="location"
+                        name="city"
+                        placeholder="Enter city name"
+                        aria-label="City name"
+                        minlength="2"
+                        maxlength="60"
+                        required
+                    >
+                </div>
+
+                <button type="submit" id="submitButton">
+                    <i data-lucide="search"></i>
+                    Search
+                </button>
+
+            </form>
+
+            <div class="quick-search">
+                <span>Popular cities:</span>
+                <button type="button" data-city="Pune">Pune</button>
+                <button type="button" data-city="Mumbai">Mumbai</button>
+                <button type="button" data-city="Delhi">Delhi</button>
+                <button type="button" data-city="Bengaluru">Bengaluru</button>
+            </div>
+        </section>
+
+        <div id="message" class="message" role="status">
             Enter a city to get started.
-        </p>
-
-        <div id="weatherResult" class="card-grid" hidden>
-
-            <div class="card">
-                <h3>Location</h3>
-                <p class="value" id="city">--</p>
-            </div>
-
-            <div class="card">
-                <h3>Temperature</h3>
-                <p class="value"><span id="temp">--</span> °C</p>
-            </div>
-
-            <div class="card">
-                <h3>Humidity</h3>
-                <p class="value"><span id="humidity">--</span>%</p>
-            </div>
-
-            <div class="card">
-                <h3>Condition</h3>
-                <p class="value" id="status">--</p>
-            </div>
-
-            <div class="card">
-                <h3>Wind Speed</h3>
-                <p class="value"><span id="wind">--</span> km/h</p>
-            </div>
-
         </div>
 
-        <p id="updated"></p>
-        <p class="credit">Weather data by Open-Meteo</p>
+        <section id="weatherResult" hidden>
 
-    </div>
+            <div class="weather-hero">
+                <div class="weather-details">
+
+                    <div class="location">
+                        <i data-lucide="map-pin"></i>
+                        <h2 id="city">--</h2>
+                    </div>
+
+                    <p class="muted">Current weather conditions</p>
+
+                    <div class="temperature">
+                        <span id="temp">--</span>
+                        <span class="unit">°C</span>
+                    </div>
+
+                    <p id="status" class="condition">--</p>
+
+                </div>
+
+                <div id="weatherIcon" class="weather-icon">
+                    <i data-lucide="sun"></i>
+                </div>
+            </div>
+
+            <div class="card-grid">
+
+                <div class="card">
+                    <div class="metric-icon humidity-icon">
+                        <i data-lucide="droplets"></i>
+                    </div>
+
+                    <h3>Humidity</h3>
+
+                    <div class="value">
+                        <span id="humidity">--</span>
+                        <small>%</small>
+                    </div>
+
+                    <div class="progress-track">
+                        <div id="humidityBar" class="progress-bar"></div>
+                    </div>
+
+                    <p class="metric-description">
+                        Relative humidity
+                    </p>
+                </div>
+
+                <div class="card">
+                    <div class="metric-icon wind-icon">
+                        <i data-lucide="wind"></i>
+                    </div>
+
+                    <h3>Wind Speed</h3>
+
+                    <div class="value">
+                        <span id="wind">--</span>
+                        <small>km/h</small>
+                    </div>
+
+                    <p class="metric-description">
+                        Current wind conditions
+                    </p>
+                </div>
+
+                <div class="card">
+                    <div class="metric-icon temperature-icon">
+                        <i data-lucide="thermometer"></i>
+                    </div>
+
+                    <h3>Temperature</h3>
+
+                    <div class="value">
+                        <span id="tempCard">--</span>
+                        <small>°C</small>
+                    </div>
+
+                    <p class="metric-description">
+                        Current air temperature
+                    </p>
+                </div>
+
+                <div class="card">
+                    <div class="metric-icon condition-icon">
+                        <i data-lucide="cloud-sun"></i>
+                    </div>
+
+                    <h3>Weather Condition</h3>
+
+                    <div id="conditionCard" class="condition-value">
+                        --
+                    </div>
+
+                    <p class="metric-description">
+                        Atmospheric condition
+                    </p>
+                </div>
+
+            </div>
+
+            <div class="updated-section">
+                <i data-lucide="clock"></i>
+                <span id="updated"></span>
+            </div>
+
+        </section>
+
+        <footer>
+            <p>
+                Weather data by
+                <a href="https://open-meteo.com/"
+                   target="_blank"
+                   rel="noopener noreferrer">
+                    Open-Meteo
+                </a>
+            </p>
+        </footer>
+
+    </main>
 
     <script>
         const form = document.getElementById("weatherForm");
         const message = document.getElementById("message");
         const result = document.getElementById("weatherResult");
         const button = document.getElementById("submitButton");
+        const locationInput = document.getElementById("location");
+        const themeToggle = document.getElementById("themeToggle");
 
-        form.addEventListener("submit", async (event) => {
+        function refreshIcons() {
+            if (window.lucide) {
+                lucide.createIcons();
+            }
+        }
+
+        function applyTheme(theme) {
+            document.documentElement.setAttribute("data-theme", theme);
+
+            themeToggle.innerHTML = theme === "dark"
+                ? '<i data-lucide="sun"></i><span>Light</span>'
+                : '<i data-lucide="moon"></i><span>Dark</span>';
+
+            themeToggle.setAttribute(
+                "aria-label",
+                theme === "dark"
+                    ? "Switch to light theme"
+                    : "Switch to dark theme"
+            );
+
+            try {
+                localStorage.setItem("weatherTheme", theme);
+            } catch {}
+
+            refreshIcons();
+        }
+
+        let savedTheme = "light";
+
+        try {
+            savedTheme = localStorage.getItem("weatherTheme") || "light";
+        } catch {}
+
+        applyTheme(savedTheme === "dark" ? "dark" : "light");
+
+        themeToggle.addEventListener("click", () => {
+            const currentTheme =
+                document.documentElement.getAttribute("data-theme");
+
+            applyTheme(currentTheme === "dark" ? "light" : "dark");
+        });
+
+        async function checkServer() {
+            try {
+                const response = await fetch("/api/health");
+
+                if (!response.ok) {
+                    throw new Error("Server unavailable");
+                }
+
+                const data = await response.json();
+
+                if (data.status !== "Running") {
+                    throw new Error("Server unavailable");
+                }
+
+                document.getElementById("serverStatus").textContent =
+                    "Online";
+
+                document.querySelector(".online").classList.add("active");
+
+            } catch {
+                document.getElementById("serverStatus").textContent =
+                    "Offline";
+
+                document.querySelector(".online").classList.remove("active");
+            }
+        }
+
+        checkServer();
+
+        function getWeatherIcon(condition) {
+            const text = condition.toLowerCase();
+
+            if (text.includes("thunder")) return "cloud-lightning";
+            if (text.includes("rain")) return "cloud-rain";
+            if (text.includes("drizzle")) return "cloud-drizzle";
+            if (text.includes("snow")) return "snowflake";
+            if (text.includes("fog")) return "cloud-fog";
+            if (text.includes("overcast")) return "cloud";
+            if (text.includes("cloud")) return "cloud-sun";
+
+            return "sun";
+        }
+
+        document.querySelectorAll("[data-city]").forEach(item => {
+            item.addEventListener("click", () => {
+                if (button.disabled) return;
+
+                locationInput.value = item.dataset.city;
+                form.requestSubmit();
+            });
+        });
+
+        form.addEventListener("submit", async event => {
             event.preventDefault();
 
-            const city = document.getElementById("location").value.trim();
+            if (button.disabled) return;
 
-            message.textContent = "Fetching weather...";
-            message.className = "";
+            const city = locationInput.value.trim();
+
             result.hidden = true;
-            document.getElementById("updated").textContent = "";
+            message.className = "message loading";
+            message.textContent = "Retrieving weather information...";
             button.disabled = true;
+
+            button.innerHTML =
+                '<span class="spinner"></span> Searching';
 
             try {
                 const response = await fetch("/api/weather", {
@@ -94,7 +325,23 @@
                     body: JSON.stringify({ city })
                 });
 
-                const data = await response.json();
+                const responseText = await response.text();
+
+                if (!responseText.trim()) {
+                    throw new Error(
+                        `Empty server response (HTTP ${response.status}).`
+                    );
+                }
+
+                let data;
+
+                try {
+                    data = JSON.parse(responseText);
+                } catch {
+                    throw new Error(
+                        `Invalid server response (HTTP ${response.status}).`
+                    );
+                }
 
                 if (!response.ok) {
                     throw new Error(
@@ -108,14 +355,26 @@
                 document.getElementById("temp").textContent =
                     data.temperature;
 
+                document.getElementById("tempCard").textContent =
+                    data.temperature;
+
                 document.getElementById("humidity").textContent =
                     data.humidity;
+
+                document.getElementById("wind").textContent =
+                    data.wind_speed;
 
                 document.getElementById("status").textContent =
                     data.condition;
 
-                document.getElementById("wind").textContent =
-                    data.wind_speed;
+                document.getElementById("conditionCard").textContent =
+                    data.condition;
+
+                document.getElementById("humidityBar").style.width =
+                    Math.min(100, Math.max(0, Number(data.humidity))) + "%";
+
+                document.getElementById("weatherIcon").innerHTML =
+                    `<i data-lucide="${getWeatherIcon(data.condition)}"></i>`;
 
                 document.getElementById("updated").textContent =
                     "Weather time: " +
@@ -123,20 +382,33 @@
                     " (" + data.timezone + ")";
 
                 result.hidden = false;
-                message.textContent = "Weather loaded successfully!";
-                message.className = "success";
+
+                message.className = "message success";
+                message.textContent = "Weather loaded successfully.";
+
+                document.getElementById("serverStatus").textContent =
+                    "Online";
+
+                document.querySelector(".online").classList.add("active");
 
             } catch (error) {
+                message.className = "message error";
                 message.textContent =
-                    error.message || "Unable to fetch weather.";
+                    error.message || "Unable to retrieve weather data.";
 
-                message.className = "error";
                 result.hidden = true;
 
             } finally {
                 button.disabled = false;
+
+                button.innerHTML =
+                    '<i data-lucide="search"></i> Search';
+
+                refreshIcons();
             }
         });
+
+        refreshIcons();
     </script>
 
 </body>
