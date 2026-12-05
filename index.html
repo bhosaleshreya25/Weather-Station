@@ -1,141 +1,143 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Weather Station Dashboard</title>
-  <link rel="stylesheet" href="style.css">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Weather Station Dashboard</title>
+    <link rel="stylesheet" href="/style.css">
 </head>
+
 <body>
-  <div class="dashboard-container">
-    <h1>🌦️ Weather Station</h1>
-    <p>Check the weather in any city</p>
+    <div class="dashboard-container">
 
-    <form id="weatherForm">
-      <input
-        type="text"
-        id="location"
-        placeholder="Enter city (e.g. Pune)"
-        required
-      >
-      <button type="submit">Check Weather</button>
-    </form>
+        <h1>🌦️ Weather Station</h1>
+        <p>Check the weather in any city</p>
 
-    <p id="message">Enter a city to get started.</p>
+        <form id="weatherForm" action="/api/weather" method="POST">
+            <input
+                type="text"
+                id="location"
+                name="city"
+                placeholder="Enter city (e.g. Pune)"
+                aria-label="City name"
+                minlength="2"
+                maxlength="60"
+                required
+            >
 
-    <div id="weatherResult" class="card-grid" hidden>
-      <div class="card">
-        <h3>Location</h3>
-        <p class="value" id="city">--</p>
-      </div>
+            <button type="submit" id="submitButton">
+                Check Weather
+            </button>
+        </form>
 
-      <div class="card">
-        <h3>Temperature</h3>
-        <p class="value"><span id="temp">--</span> °C</p>
-      </div>
+        <p id="message" role="status">
+            Enter a city to get started.
+        </p>
 
-      <div class="card">
-        <h3>Humidity</h3>
-        <p class="value"><span id="humidity">--</span>%</p>
-      </div>
+        <div id="weatherResult" class="card-grid" hidden>
 
-      <div class="card">
-        <h3>Condition</h3>
-        <p class="value" id="status">--</p>
-      </div>
+            <div class="card">
+                <h3>Location</h3>
+                <p class="value" id="city">--</p>
+            </div>
 
-      <div class="card">
-        <h3>Wind Speed</h3>
-        <p class="value"><span id="wind">--</span> km/h</p>
-      </div>
+            <div class="card">
+                <h3>Temperature</h3>
+                <p class="value"><span id="temp">--</span> °C</p>
+            </div>
+
+            <div class="card">
+                <h3>Humidity</h3>
+                <p class="value"><span id="humidity">--</span>%</p>
+            </div>
+
+            <div class="card">
+                <h3>Condition</h3>
+                <p class="value" id="status">--</p>
+            </div>
+
+            <div class="card">
+                <h3>Wind Speed</h3>
+                <p class="value"><span id="wind">--</span> km/h</p>
+            </div>
+
+        </div>
+
+        <p id="updated"></p>
+        <p class="credit">Weather data by Open-Meteo</p>
+
     </div>
 
-    <p id="updated"></p>
-    <p class="credit">Weather data by Open-Meteo</p>
-  </div>
+    <script>
+        const form = document.getElementById("weatherForm");
+        const message = document.getElementById("message");
+        const result = document.getElementById("weatherResult");
+        const button = document.getElementById("submitButton");
 
-  <script>
-    const form = document.getElementById('weatherForm');
-    const message = document.getElementById('message');
-    const result = document.getElementById('weatherResult');
+        form.addEventListener("submit", async (event) => {
+            event.preventDefault();
 
-    function weatherCondition(code) {
-      if (code === 0) return 'Clear sky';
-      if ([1, 2, 3].includes(code)) return 'Partly cloudy';
-      if ([45, 48].includes(code)) return 'Foggy';
-      if ([51, 53, 55, 56, 57].includes(code)) return 'Drizzle';
-      if ([61, 63, 65, 66, 67, 80, 81, 82].includes(code)) return 'Rainy';
-      if ([71, 73, 75, 77, 85, 86].includes(code)) return 'Snowy';
-      if ([95, 96, 99].includes(code)) return 'Thunderstorm';
-      return 'Unknown condition';
-    }
+            const city = document.getElementById("location").value.trim();
 
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
+            message.textContent = "Fetching weather...";
+            message.className = "";
+            result.hidden = true;
+            document.getElementById("updated").textContent = "";
+            button.disabled = true;
 
-      const location = document.getElementById('location').value.trim();
-      if (!location) return;
+            try {
+                const response = await fetch("/api/weather", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({ city })
+                });
 
-      message.textContent = 'Fetching weather...';
-      result.hidden = true;
+                const data = await response.json();
 
-      try {
-        // Find the city's geographical coordinates
-        const geoURL =
-          'https://geocoding-api.open-meteo.com/v1/search?name=' +
-          encodeURIComponent(location) + '&count=1&language=en&format=json';
+                if (!response.ok) {
+                    throw new Error(
+                        data.error || "Weather request failed."
+                    );
+                }
 
-        const geoResponse = await fetch(geoURL);
-        if (!geoResponse.ok) throw new Error('Location search failed');
+                document.getElementById("city").textContent =
+                    data.city + (data.country ? ", " + data.country : "");
 
-        const geoData = await geoResponse.json();
+                document.getElementById("temp").textContent =
+                    data.temperature;
 
-        if (!geoData.results || geoData.results.length === 0) {
-          throw new Error('City not found. Please try another name.');
-        }
+                document.getElementById("humidity").textContent =
+                    data.humidity;
 
-        const place = geoData.results[0];
+                document.getElementById("status").textContent =
+                    data.condition;
 
-        // Get current weather for the selected coordinates
-        const weatherURL =
-          `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}` +
-          `&longitude=${place.longitude}` +
-          '&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m' +
-          '&timezone=auto';
+                document.getElementById("wind").textContent =
+                    data.wind_speed;
 
-        const weatherResponse = await fetch(weatherURL);
-        if (!weatherResponse.ok) throw new Error('Weather service unavailable');
+                document.getElementById("updated").textContent =
+                    "Weather time: " +
+                    data.weather_time.replace("T", " ") +
+                    " (" + data.timezone + ")";
 
-        const weatherData = await weatherResponse.json();
-        const current = weatherData.current;
+                result.hidden = false;
+                message.textContent = "Weather loaded successfully!";
+                message.className = "success";
 
-        document.getElementById('city').textContent =
-          place.name + (place.country ? ', ' + place.country : '');
+            } catch (error) {
+                message.textContent =
+                    error.message || "Unable to fetch weather.";
 
-        document.getElementById('temp').textContent =
-          current.temperature_2m;
+                message.className = "error";
+                result.hidden = true;
 
-        document.getElementById('humidity').textContent =
-          current.relative_humidity_2m;
+            } finally {
+                button.disabled = false;
+            }
+        });
+    </script>
 
-        document.getElementById('status').textContent =
-          weatherCondition(current.weather_code);
-
-        document.getElementById('wind').textContent =
-          current.wind_speed_10m;
-
-        document.getElementById('updated').textContent =
-          'Weather time: ' + current.time.replace('T', ' ') +
-          ' (' + weatherData.timezone + ')';
-
-        result.hidden = false;
-        message.textContent = 'Weather loaded successfully!';
-
-      } catch (error) {
-        message.textContent = error.message ||
-          'Unable to fetch weather. Check your internet connection.';
-      }
-    });
-  </script>
 </body>
 </html>
