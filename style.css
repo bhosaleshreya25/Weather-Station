@@ -38,6 +38,11 @@ input[type="text"] {
     font-size: 15px;
 }
 
+input:focus {
+    outline: 2px solid #245b7a;
+    outline-offset: 2px;
+}
+
 button {
     padding: 10px 16px;
     margin-left: 5px;
@@ -53,11 +58,20 @@ button:hover {
     background-color: #19435a;
 }
 
+button:disabled {
+    background-color: #999;
+    cursor: not-allowed;
+}
+
 .card-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
     gap: 15px;
     margin-top: 25px;
+}
+
+.card-grid[hidden] {
+    display: none;
 }
 
 .card {
@@ -83,6 +97,16 @@ button:hover {
 #message {
     margin: 15px 0;
     color: #444;
+}
+
+#message.success {
+    color: #218838;
+    font-weight: bold;
+}
+
+#message.error {
+    color: #c62828;
+    font-weight: bold;
 }
 
 #updated {
