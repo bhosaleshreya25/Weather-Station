@@ -4,11 +4,18 @@ const path = require("path");
 const { MongoClient } = require("mongodb");
 
 const app = express();
+
 const PORT = process.env.PORT || 3000;
+const API_KEY = process.env.OPENWEATHER_API_KEY;
 const MONGO_URI = process.env.MONGODB_URI;
 const DB_NAME = process.env.MONGODB_DB || "weather_station";
 
+const CACHE_DURATION = 5 * 60 * 1000;
+const weatherCache = new Map();
+
 let collection;
+
+app.disable("x-powered-by");
 
 app.use((req, res, next) => {
     const start = Date.now();
@@ -48,83 +55,6 @@ async function connectDB() {
     console.log("MongoDB Atlas connected.");
 }
 
-async function fetchAPI(url, serviceName) {
-    let lastError;
-
-    for (let attempt = 1; attempt <= 2; attempt++) {
-        try {
-            console.log(`${serviceName}: Attempt ${attempt}`);
-
-            const response = await fetch(url, {
-                method: "GET",
-                headers: {
-                    "Accept": "application/json",
-                    "User-Agent": "WeatherStation/1.0"
-                },
-                signal: AbortSignal.timeout(30000)
-            });
-
-            const body = await response.text();
-
-            console.log(
-                `${serviceName}: HTTP ${response.status}`
-            );
-
-            if (!response.ok) {
-                console.error(
-                    `${serviceName} response:`,
-                    body
-                );
-
-                const error = new Error(
-                    `${serviceName} returned HTTP ${response.status}`
-                );
-
-                error.statusCode = response.status;
-
-                throw error;
-            }
-
-            if (!body.trim()) {
-                throw new Error(
-                    `${serviceName} returned an empty response`
-                );
-            }
-
-            return JSON.parse(body);
-
-        } catch (error) {
-            lastError = error;
-
-            console.error(
-                `${serviceName} failed:`,
-                error.message
-            );
-
-            console.error(
-                "Error cause:",
-                error.cause || error.name
-            );
-
-            if (
-                error.statusCode &&
-                error.statusCode < 500 &&
-                error.statusCode !== 429
-            ) {
-                break;
-            }
-
-            if (attempt < 2) {
-                await new Promise(resolve =>
-                    setTimeout(resolve, 1500)
-                );
-            }
-        }
-    }
-
-    throw lastError;
-}
-
 app.get("/", (req, res) => {
     res.sendFile(path.join(__dirname, "index.html"));
 });
@@ -133,36 +63,17 @@ app.get("/style.css", (req, res) => {
     res.sendFile(path.join(__dirname, "style.css"));
 });
 
+app.get("/favicon.ico", (req, res) => {
+    res.status(204).end();
+});
+
 app.get("/api/health", (req, res) => {
     res.status(200).json({
         status: "Running",
-        database: collection ? "Connected" : "Not connected"
+        database: collection ? "Connected" : "Not connected",
+        weather_api: API_KEY ? "Configured" : "Not configured"
     });
 });
-
-function weatherCondition(code) {
-    if (code === 0) return "Clear sky";
-    if (code === 1) return "Mainly clear";
-    if (code === 2) return "Partly cloudy";
-    if (code === 3) return "Overcast";
-
-    if ([45, 48].includes(code))
-        return "Foggy";
-
-    if ([51, 53, 55, 56, 57].includes(code))
-        return "Drizzle";
-
-    if ([61, 63, 65, 66, 67, 80, 81, 82].includes(code))
-        return "Rainy";
-
-    if ([71, 73, 75, 77, 85, 86].includes(code))
-        return "Snowy";
-
-    if ([95, 96, 99].includes(code))
-        return "Thunderstorm";
-
-    return "Unknown condition";
-}
 
 function validateCity(req, res, next) {
     const city = req.body?.city;
@@ -195,90 +106,180 @@ function validateCity(req, res, next) {
     next();
 }
 
+function formatTimezone(offset) {
+    const sign = offset >= 0 ? "+" : "-";
+
+    const hours = String(
+        Math.floor(Math.abs(offset) / 3600)
+    ).padStart(2, "0");
+
+    const minutes = String(
+        Math.floor((Math.abs(offset) % 3600) / 60)
+    ).padStart(2, "0");
+
+    return `UTC${sign}${hours}:${minutes}`;
+}
+
+function countryName(code) {
+    if (!code) return "";
+
+    try {
+        const names = new Intl.DisplayNames(
+            ["en"],
+            { type: "region" }
+        );
+
+        return names.of(code) || code;
+
+    } catch {
+        return code;
+    }
+}
+
+function formatCondition(condition) {
+    if (!condition) return "Unknown";
+
+    return condition
+        .split(" ")
+        .map(word =>
+            word.charAt(0).toUpperCase() + word.slice(1)
+        )
+        .join(" ");
+}
+
 app.post("/api/weather", validateCity, async (req, res) => {
     const city = req.validatedCity;
+    const cacheKey = city.toLowerCase();
+
+    if (!API_KEY) {
+        console.error("OpenWeatherMap API key is missing.");
+
+        return res.status(503).json({
+            error: "Weather API key is not configured."
+        });
+    }
+
+    const cached = weatherCache.get(cacheKey);
+
+    if (cached && Date.now() - cached.timestamp < CACHE_DURATION) {
+        console.log(`Cache hit: ${city}`);
+
+        return res.status(200).json(cached.data);
+    }
 
     try {
         console.log(`Searching weather for: ${city}`);
 
-        const geoURL = new URL(
-            "https://geocoding-api.open-meteo.com/v1/search"
+        const weatherURL = new URL(
+            "https://api.openweathermap.org/data/2.5/weather"
         );
 
-        geoURL.search = new URLSearchParams({
-            name: city,
-            count: "1",
-            language: "en",
-            format: "json"
+        weatherURL.search = new URLSearchParams({
+            q: city,
+            appid: API_KEY,
+            units: "metric"
         }).toString();
 
-        const geoData = await fetchAPI(
-            geoURL.toString(),
-            "Geocoding API"
+        const response = await fetch(weatherURL, {
+            method: "GET",
+            headers: {
+                Accept: "application/json"
+            },
+            signal: AbortSignal.timeout(15000)
+        });
+
+        console.log(
+            `OpenWeatherMap API: HTTP ${response.status}`
         );
 
-        if (!geoData.results || geoData.results.length === 0) {
+        if (response.status === 401) {
+            return res.status(502).json({
+                error: "Weather API key is invalid or not activated yet."
+            });
+        }
+
+        if (response.status === 404) {
             return res.status(404).json({
                 error: "City not found. Try another city."
             });
         }
 
-        const place = geoData.results[0];
-
-        console.log(
-            `Location found: ${place.name}, ${place.country}`
-        );
-
-        const weatherURL = new URL(
-            "https://api.open-meteo.com/v1/forecast"
-        );
-
-        weatherURL.search = new URLSearchParams({
-            latitude: String(place.latitude),
-            longitude: String(place.longitude),
-            current: "temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m",
-            temperature_unit: "celsius",
-            wind_speed_unit: "kmh",
-            timezone: "auto"
-        }).toString();
-
-        const weatherData = await fetchAPI(
-            weatherURL.toString(),
-            "Weather API"
-        );
-
-        const current = weatherData.current;
-
-        if (
-            !current ||
-            !Number.isFinite(current.temperature_2m) ||
-            !Number.isFinite(current.relative_humidity_2m) ||
-            !Number.isFinite(current.wind_speed_10m) ||
-            typeof current.time !== "string"
-        ) {
-            console.error("Incomplete weather data:", current);
-
-            return res.status(502).json({
-                error: "Weather data is incomplete or unavailable."
+        if (response.status === 429) {
+            return res.status(503).json({
+                error: "Weather API limit reached. Try again later."
             });
         }
 
+        if (!response.ok) {
+            return res.status(502).json({
+                error: "Weather service unavailable."
+            });
+        }
+
+        const data = await response.json();
+
+        if (
+            !data.main ||
+            !data.wind ||
+            !data.weather?.length ||
+            !Number.isFinite(data.main.temp) ||
+            !Number.isFinite(data.main.humidity) ||
+            !Number.isFinite(data.wind.speed) ||
+            !Number.isFinite(data.dt)
+        ) {
+            return res.status(502).json({
+                error: "Weather data is incomplete."
+            });
+        }
+
+        const offset = data.timezone || 0;
+
+        const localTime = new Date(
+            (data.dt + offset) * 1000
+        ).toISOString().slice(0, 19);
+
         const weather = {
-            city: place.name,
-            country: place.country || "",
-            temperature: current.temperature_2m,
-            humidity: current.relative_humidity_2m,
-            condition: weatherCondition(current.weather_code),
-            wind_speed: current.wind_speed_10m,
-            weather_time: current.time,
-            timezone: weatherData.timezone,
+            city: data.name,
+            country: countryName(data.sys?.country),
+            temperature: Number(data.main.temp.toFixed(1)),
+            humidity: data.main.humidity,
+            condition: formatCondition(
+                data.weather[0].description ||
+                data.weather[0].main
+            ),
+            wind_speed: Number(
+                (data.wind.speed * 3.6).toFixed(1)
+            ),
+            weather_time: localTime,
+            timezone: formatTimezone(offset),
             recorded_at: new Date()
         };
 
+        for (const [key, value] of weatherCache) {
+            if (Date.now() - value.timestamp >= CACHE_DURATION) {
+                weatherCache.delete(key);
+            }
+        }
+
+        if (weatherCache.size >= 500) {
+            weatherCache.delete(
+                weatherCache.keys().next().value
+            );
+        }
+
+        weatherCache.set(cacheKey, {
+            data: weather,
+            timestamp: Date.now()
+        });
+
         if (collection) {
             try {
-                await collection.insertOne(weather);
+                await collection.insertOne({
+                    ...weather
+                });
+
                 console.log("Weather record saved.");
+
             } catch (error) {
                 console.error(
                     "Database save failed:",
@@ -288,20 +289,17 @@ app.post("/api/weather", validateCity, async (req, res) => {
         }
 
         console.log(
-            `Weather retrieved successfully for ${place.name}`
+            `Weather retrieved successfully for ${weather.city}`
         );
 
         return res.status(200).json(weather);
 
     } catch (error) {
-        console.error("Weather API Error:", error.message);
-        console.error("Error Cause:", error.cause || error.name);
-
-        if (error.statusCode === 429) {
-            return res.status(503).json({
-                error: "Weather API rate limit reached. Try again later."
-            });
-        }
+        console.error(
+            "Weather API Error:",
+            error.name,
+            error.message
+        );
 
         if (
             error.name === "TimeoutError" ||
@@ -367,6 +365,7 @@ app.use((err, req, res, next) => {
 async function startServer() {
     try {
         await connectDB();
+
     } catch (error) {
         console.error(
             "MongoDB connection failed:",
@@ -374,10 +373,31 @@ async function startServer() {
         );
     }
 
-    app.listen(PORT, "0.0.0.0", () => {
+    console.log(
+        API_KEY
+            ? "OpenWeatherMap API key configured."
+            : "OpenWeatherMap API key missing."
+    );
+
+    const server = app.listen(PORT, "0.0.0.0", () => {
         console.log(
             `Weather Station: http://localhost:${PORT}`
         );
+    });
+
+    server.on("error", error => {
+        if (error.code === "EADDRINUSE") {
+            console.error(
+                `Port ${PORT} is already in use.`
+            );
+        } else {
+            console.error(
+                "Server startup failed:",
+                error.message
+            );
+        }
+
+        process.exit(1);
     });
 }
 
